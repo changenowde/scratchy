@@ -2,16 +2,31 @@
 
 Ein Scratchpad im Look von Stacky Notes. Es öffnet immer dieselbe Notiz, speichert sie automatisch, und beim nächsten Start ist alles wieder da.
 
-## Installieren
+## Download & Installation
 
-Du brauchst [Rust](https://rustup.rs). Dann im Projektordner:
+Die fertigen Dateien gibt es unter [**Releases**](https://github.com/changenowde/scratchy/releases/latest).
 
-```sh
-./install.sh
-```
+**Windows**: `Scratchy-windows-x64.exe` herunterladen und doppelklicken.
+Erscheint „Der Computer wurde durch Windows geschützt“, auf *Weitere Informationen* und dann auf *Trotzdem ausführen* klicken.
 
-Das baut die App und legt sie nach `~/.local/bin/scratchy`, mit Eintrag im Anwendungsmenü.
-Mit `./install.sh --uninstall` entfernst du sie wieder. Deine Notiz bleibt dabei erhalten.
+**macOS** (Apple Silicon und Intel, ab macOS 11): `Scratchy-macos-universal.dmg` öffnen und die App in „Programme“ ziehen.
+Beim ersten Start blockiert macOS die App, weil sie nicht mit einem Apple-Entwicklerkonto signiert ist. So gibst du sie frei:
+*Systemeinstellungen* → *Datenschutz & Sicherheit* → ganz nach unten scrollen → *Dennoch öffnen*. Das ist nur einmal nötig.
+
+**Linux** (x64): `Scratchy-linux-x64.tar.gz` entpacken und `./install.sh` ausführen.
+Das legt die App nach `~/.local/bin/scratchy`, mit Eintrag im Anwendungsmenü. Root-Rechte sind nicht nötig.
+Entfernen geht mit `./install.sh --uninstall`. Deine Notiz bleibt dabei erhalten.
+
+**Selbst bauen** (Linux): Mit [Rust](https://rustup.rs) im Projektordner `./install.sh` ausführen.
+Das baut die App aus dem Quellcode und installiert sie genauso.
+
+### Wo liegen Notiz und Einstellungen?
+
+| System  | Notiz | Einstellungen |
+|---------|-------|---------------|
+| Linux   | `~/.local/share/scratchy/scratchpad.md` | `~/.config/scratchy/config.json` |
+| macOS   | `~/Library/Application Support/Scratchy/scratchpad.md` | `~/Library/Application Support/Scratchy/config.json` |
+| Windows | `%APPDATA%\Scratchy\data\scratchpad.md` | `%APPDATA%\Scratchy\config\config.json` |
 
 ## Bedienung
 
@@ -74,10 +89,14 @@ Beim ersten Start entsteht `~/.config/scratchy/config.json`:
 
 Änderungen an der Datei gelten ab dem nächsten Start.
 
+Unter macOS und Windows funktioniert ein Schriftname nicht. Dort nimmt Scratchy SF Mono bzw. Menlo
+(macOS) oder Cascadia Mono bzw. Consolas (Windows), außer du gibst einen Pfad zu einer Schriftdatei an.
+Das Öffnen und Schließen mit derselben Taste (zweiter Start schließt das Fenster) gibt es unter Linux und macOS.
+
 ## Farben
 
 Die Farben stehen oben in `src/main.rs` (`BG_PRIMARY`, `BORDER_SAND` usw.).
-Danach `./install.sh` erneut ausführen.
+Danach `./install.sh` erneut ausführen oder ein neues Release bauen.
 
 ## Entwickeln
 
@@ -85,3 +104,15 @@ Danach `./install.sh` erneut ausführen.
 cargo run
 cargo test
 ```
+
+### Neues Release veröffentlichen
+
+Das geht komplett im Browser:
+
+1. In `Cargo.toml` die Version erhöhen, z. B. `version = "0.2.0"`.
+2. Reiter **Actions** → links **Release** → rechts **Run workflow**.
+3. Bei *Version* dieselbe Nummer eintragen (z. B. `0.2.0`) und **Run workflow** klicken.
+4. Nach etwa 10–15 Minuten ist unter **Releases** die neue Version mit allen drei Downloads da.
+
+Lässt du das Versionsfeld leer, entsteht nur ein Testbuild ohne Release. Die Dateien findest du dann unten im Workflow-Lauf unter *Artifacts*.
+Ein gepushter Tag wie `v0.2.0` löst ebenfalls ein Release aus.

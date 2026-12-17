@@ -1,0 +1,204 @@
+# Baut Scratchy für Windows, macOS und Linux.
+#
+# Release veröffentlichen, ganz ohne Git auf dem eigenen Rechner:
+#   Actions -> Release -> Run workflow -> Version eingeben (z. B. 0.2.0)
+#   Vorher die Version in Cargo.toml anpassen (geht auch im Browser).
+# Version leer lassen = nur Testbuild; die Dateien liegen dann als
+# Artefakte im Workflow-Lauf.
+# Alternativ entsteht auch bei jedem gepushten Tag "v*" ein Release.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version veröffentlichen, z. B. 0.2.0 (leer lassen = nur Testbuild)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # -------------------------------------------------------------------------
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Bauen
+        run: cargo build --release --locked
+
+      # Sicherstellen, dass die .exe ohne Konsolenfenster startet und
+      # keine "Visual C++ Redistributable" braucht.
+      - name: Prüfen
+        shell: pwsh
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("target/release/scratchy.exe")
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 0x5C)
+          if ($subsystem -ne 2) { throw "Falsches Subsystem: $subsystem (erwartet 2 = Fenster-App)" }
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          if ($text -match '(?i)vcruntime140\.dll') { throw "Die .exe braucht VCRUNTIME140.dll" }
+          Write-Host "OK: Fenster-App ohne Konsole, keine VC++-Laufzeit nötig"
+
+      - name: Verpacken
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/scratchy.exe dist/Scratchy-windows-x64.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/Scratchy-windows-x64.exe
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  macos:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      APP: dist/Scratchy.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Bauen (Apple Silicon und Intel)
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: App-Paket zusammenbauen (Universal)
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          lipo -create -output "$APP/Contents/MacOS/Scratchy" \
+            target/aarch64-apple-darwin/release/scratchy \
+            target/x86_64-apple-darwin/release/scratchy
+          cp assets/icon.icns "$APP/Contents/Resources/AppIcon.icns"
+          sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          plutil -lint "$APP/Contents/Info.plist"
+          lipo -info "$APP/Contents/MacOS/Scratchy"
+
+      # Ohne Apple-Konto: Ad-hoc-Signatur für das GANZE App-Paket.
+      # Fehlt sie, meldet macOS "App ist beschädigt" ohne "Dennoch öffnen".
+      - name: Ad-hoc signieren
+        run: |
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: DMG erstellen
+        run: |
+          mkdir -p dmg
+          cp -R "$APP" dmg/
+          ln -s /Applications dmg/Applications
+          # hdiutil ist auf CI-Maschinen gelegentlich "busy" -> bis zu 3 Versuche
+          for i in 1 2 3; do
+            hdiutil create -volname "Scratchy" -srcfolder dmg -ov -format UDZO \
+              dist/Scratchy-macos-universal.dmg && break
+            sleep 5
+          done
+          test -f dist/Scratchy-macos-universal.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/Scratchy-macos-universal.dmg
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Testen
+        run: cargo test --locked
+
+      - name: Zig und cargo-zigbuild installieren
+        run: pip install ziglang cargo-zigbuild
+
+      # Gegen glibc 2.28 bauen: läuft dann auch auf älteren Distributionen
+      # (Debian 10+, Ubuntu 18.04+, Fedora 29+, RHEL 8+ ...).
+      - name: Bauen
+        run: cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.28
+
+      - name: Verpacken
+        run: |
+          PKG=dist/Scratchy
+          mkdir -p "$PKG"
+          cp target/x86_64-unknown-linux-gnu/release/scratchy "$PKG/"
+          cp assets/icon-256.png "$PKG/scratchy.png"
+          cp packaging/linux/scratchy.desktop packaging/linux/install.sh "$PKG/"
+          chmod +x "$PKG/scratchy" "$PKG/install.sh"
+          tar -C dist -czf dist/Scratchy-linux-x64.tar.gz Scratchy
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/Scratchy-linux-x64.tar.gz
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag bestimmen
+        id: tag
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v${INPUT_VERSION#v}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release: $TAG"
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Scratchy ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          body: |
+            Scratchy ist ein Scratchpad: immer dieselbe Notiz, speichert automatisch. **Esc** speichert und schließt.
+
+            ## Download & Installation
+
+            **Windows**: `Scratchy-windows-x64.exe` herunterladen und doppelklicken.
+            Erscheint „Der Computer wurde durch Windows geschützt“: *Weitere Informationen* → *Trotzdem ausführen*.
+
+            **macOS** (Apple Silicon & Intel, ab macOS 11): `Scratchy-macos-universal.dmg` öffnen und die App in „Programme“ ziehen.
+            Beim ersten Start blockiert macOS die App, weil sie nicht über ein Apple-Entwicklerkonto signiert ist. Dann:
+            *Systemeinstellungen* → *Datenschutz & Sicherheit* → ganz nach unten scrollen → *Dennoch öffnen*. Das ist nur einmal nötig.
+
+            **Linux** (x64): `Scratchy-linux-x64.tar.gz` entpacken und `./install.sh` ausführen
+            (legt einen Eintrag im Anwendungsmenü an). Alternativ `./scratchy` direkt starten.
